@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { blobToBase64, useAudioRecorder } from "../hooks/useAudioRecorder";
 import { useSpeechRecognition } from "../hooks/useSpeechRecognition";
 import { segmentAddresses } from "../utils/addressSegmenter";
+import { ExcelAddressImport } from "./ExcelAddressImport";
 
 export interface CaptureSubmitPayload {
   transcript?: string;
@@ -17,6 +18,7 @@ interface CapturePanelProps {
   onClearExistingChange: (value: boolean) => void;
   capturing: boolean;
   onCapture: (payload: CaptureSubmitPayload) => void;
+  onExcelImport: (addresses: string[]) => void;
   collapsed: boolean;
   onExpand: () => void;
   onCollapse: () => void;
@@ -40,6 +42,7 @@ export function CapturePanel({
   onClearExistingChange,
   capturing,
   onCapture,
+  onExcelImport,
   collapsed,
   onExpand,
   onCollapse,
@@ -165,6 +168,11 @@ export function CapturePanel({
           Replace the stops I already added
         </label>
       )}
+
+      <ExcelAddressImport
+        disabled={capturing || busyRecord || recorder.recording || speech.listening}
+        onImport={onExcelImport}
+      />
 
       <div className="batch-entry-actions">
         <button

@@ -3010,3 +3010,28 @@ label > div:first-child {
     grid-template-columns: 1fr;
   }
 }
+
+
+.qr-excel-import {
+  display: grid;
+  gap: 0.6rem;
+  margin: 0.75rem 0;
+  min-width: 0;
+}
+
+.qr-excel-import input[type="file"],
+.qr-excel-import select {
+  max-width: 100%;
+  width: 100%;
+}
+
+.qr-excel-import label:not(.batch-entry-clear) {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.qr-excel-preview {
+  margin: 0;
+  padding-inline-start: 1.25rem;
+  overflow-wrap: anywhere;
+}

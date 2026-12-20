@@ -76,6 +76,14 @@ Ops Hub / Routes & Drivers (monitor fleet, readiness clocks, exceptions)
 | Route plan | `/routes/:id/route` | — | Dispatcher / driver prep |
 | Driver mode | `/routes/:id/drive` | — | Driver |
 
+### Address-only routes from Excel
+
+Open **Quick Route** (`/quick-route`) and choose an Excel `.xlsx` file in Capture. Use one address per row, either under an Address/Delivery Address header or in a single headerless column. Standard address-line-1, address-line-2, city, state and ZIP columns are also recognized. Select the worksheet and address column if needed, review the detected addresses, then select **Check addresses**. Resolve any uncertain addresses in the review list, choose your starting point and select **Generate Route**.
+
+The workbook is parsed in your browser; only the extracted delivery addresses are sent to the existing address-verification endpoint. Each nonempty data row is retained as a separate stop, including duplicates. The import is limited to 80 addresses and a 5 MB workbook; older `.xls` files must be saved as `.xlsx` first. Quick Route currently verifies stops in the existing South Bend service area (46613/46614).
+
+The supervisor CSV manifest path remains a separate demo workflow using approximate coordinates. Do not rely on that path for real delivery routing. This prototype lacks authentication; use synthetic or explicitly authorized address-only data for testing.
+
 Supervisor acceptance testing: see [docs/supervisor-acceptance-test.md](docs/supervisor-acceptance-test.md).
 
 ---

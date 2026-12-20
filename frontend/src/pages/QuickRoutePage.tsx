@@ -396,6 +396,54 @@ export function QuickRoutePage() {
     }
   }, [clearExisting]);
 
+  const handleExcelImport = useCallback(async (addresses: string[]) => {
+    // Spreadsheet rows already define the stop boundaries: do not run them
+    // through speech/AI segmentation, which could split or omit a row.
+    const incoming = addresses.map((address) =>
+      newStopFromSegment({ rawInput: address, searchInput: address, express: false })
+    );
+    setBatchResolveError("");
+    setBatchCountError("");
+    setResolvingBatch(true);
+    setResult(null);
+    setError("");
+    try {
+      const response = await api.geocode.resolveBatch(
+        incoming.map((stop) => ({
+          id: stop.id,
+          rawInput: stop.rawInput,
+          searchInput: matchInputFor(stop),
+        })),
+        { preferGoogle: true }
+      );
+      const byId = new Map(response.results.map((entry) => [entry.id, entry]));
+      const complete = response.count.ok && response.count.parsed === incoming.length &&
+        response.results.length === incoming.length && byId.size === incoming.length &&
+        incoming.every((stop) => byId.has(stop.id));
+      const resolved = incoming.map((stop) => {
+        const entry = complete ? byId.get(stop.id) : undefined;
+        return entry ? applyResolvedBatchEntry(stop, toBatchEntry(entry)) : {
+          ...stop,
+          unresolvedReason: "Batch processing error — check this address again.",
+        };
+      });
+      setBatchSummary(summarizeVerificationCounts(incoming.length, resolved.map((stop) => stop.verificationStatus)));
+      setStops((prev) => mergeImportedStops(prev, resolved, clearExisting));
+    } catch {
+      // Keep every input row available for manual review and retry.
+      const unresolved = incoming.map((stop) => ({
+        ...stop,
+        unresolvedReason: "Address service unavailable — try again.",
+      }));
+      setBatchSummary(summarizeVerificationCounts(incoming.length, unresolved.map((stop) => stop.verificationStatus)));
+      setStops((prev) => mergeImportedStops(prev, unresolved, clearExisting));
+    } finally {
+      setResolvingBatch(false);
+      setBatchOpen(false);
+      setEditingStopId(null);
+    }
+  }, [clearExisting]);
+
   const handleResolveAgain = useCallback(async (stopId: string) => {
     const stop = stops.find((s) => s.id === stopId);
     if (!stop) return;
@@ -546,6 +594,7 @@ export function QuickRoutePage() {
   const hasUnverifiedStops = filledStops.some((s) => stopBlocksRoute(s));
   const canSubmit =
     !loading &&
+    !resolvingBatch &&
     filledStops.length >= 1 &&
     !hasUnverifiedStops &&
     !batchCountError &&
@@ -622,11 +671,11 @@ export function QuickRoutePage() {
           <div>
             <h1 className="qr-title">Quick Route</h1>
             <p className="qr-lede">
-              Speak a batch of addresses, glance at the review list, then go.
+              Dictate, paste, or upload delivery addresses, then review and build your route.
             </p>
           </div>
           {(filledStops.length > 0 || result) && (
-            <button type="button" className="qr-text-btn qr-clear-all" onClick={handleClearAll}>
+            <button type="button" className="qr-text-btn qr-clear-all" disabled={resolvingBatch} onClick={handleClearAll}>
               Clear all
             </button>
           )}
@@ -768,7 +817,7 @@ export function QuickRoutePage() {
           </h2>
           {isEmptyFlow && (
             <p className="qr-section-copy">
-              Dictate the whole list, then review anything that needs a look.
+              Dictate or upload the whole list, then review anything that needs a look.
             </p>
           )}
 
@@ -780,6 +829,7 @@ export function QuickRoutePage() {
             onClearExistingChange={setClearExisting}
             capturing={resolvingBatch}
             onCapture={(payload) => void handleCapture(payload)}
+            onExcelImport={(addresses) => void handleExcelImport(addresses)}
             collapsed={!batchOpen && !isEmptyFlow}
             onExpand={() => setBatchOpen(true)}
             onCollapse={() => setBatchOpen(false)}

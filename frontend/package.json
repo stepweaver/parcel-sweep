@@ -17,6 +17,7 @@
     "react": "^19.2.6",
     "react-dom": "^19.2.6",
     "react-router-dom": "^7.17.0",
+    "read-excel-file": "^9.3.30",
     "socket.io-client": "^4.8.3",
     "uuid": "^11.1.1"
   },
