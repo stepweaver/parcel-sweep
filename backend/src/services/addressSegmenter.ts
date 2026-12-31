@@ -217,7 +217,9 @@ export function segmentAddresses(text: string): SegmentedAddress[] {
   for (const part of parts) {
     const rawBlock = normalizeWhitespace(stripEdgePunctuation(part));
     if (!rawBlock) continue;
-    const pieces = splitOnNewHouseAfterStreet(rawBlock);
+    const pieces = /(?:,|\bSouth Bend\b|\b(?:apt|unit|suite|lot)\b)/i.test(rawBlock)
+      ? [rawBlock]
+      : splitOnNewHouseAfterStreet(rawBlock);
     for (const piece of pieces.length > 0 ? pieces : [rawBlock]) {
       const rawInput = normalizeWhitespace(stripEdgePunctuation(piece));
       if (!rawInput) continue;

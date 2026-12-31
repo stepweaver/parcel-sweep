@@ -1,7 +1,7 @@
 import { Router, Request, Response, NextFunction } from "express";
 import { geocodeStartAddress } from "../services/geocoder.js";
 import { clusterStops } from "../services/clusterer.js";
-import { buildDurationMatrix, fetchLegMetrics } from "../services/matrixBuilder.js";
+import { buildQuickRouteMatrices } from "../services/matrixBuilder.js";
 import { optimizeRoute } from "../services/routeOptimizer.js";
 import { generateAlerts } from "../services/alertGenerator.js";
 import {
@@ -110,20 +110,19 @@ optimizeRouteRouter.post(
         return;
       }
 
-      const durationMatrix = await buildDurationMatrix(start, clusters, osrmBaseUrl);
-
-      const orderedClusterIndices = optimizeRoute(durationMatrix);
+      const matrices = await buildQuickRouteMatrices(start, clusters, osrmBaseUrl);
+      const orderedClusterIndices = optimizeRoute(matrices.durations);
       const orderedClusters = orderedClusterIndices.map((i) => clusters[i]);
-
-      const legMetrics = await Promise.all(
-        orderedClusters.map(async (cluster, stepIdx) => {
-          const from =
-            stepIdx === 0
-              ? { lat: start.lat, lng: start.lng }
-              : orderedClusters[stepIdx - 1].centroid;
-          return fetchLegMetrics(from, cluster.centroid, osrmBaseUrl);
-        })
-      );
+      if (orderedClusters.length !== clusters.length) {
+        throw new Error("Route optimization did not account for every delivery cluster.");
+      }
+      const legMetrics = orderedClusterIndices.map((index, i) => {
+        const from = i === 0 ? 0 : orderedClusterIndices[i - 1] + 1;
+        return {
+          durationSeconds: matrices.durations[from][index + 1],
+          distanceMeters: matrices.distances[from][index + 1],
+        };
+      });
 
       const alertsPerCluster = generateAlerts(orderedClusters, alertMeters);
 
@@ -165,6 +164,7 @@ optimizeRouteRouter.post(
           alertMeters,
         },
         summary: {
+          routingSource: matrices.source,
           totalInputStops: geocodedStops.length,
           totalClusters: clusters.length,
           totalPackages,

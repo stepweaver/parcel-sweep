@@ -10,6 +10,7 @@ import {
   isWithinQuickRouteBounds,
   parsePartialAddress,
   requestedStreetMatchesCandidate,
+  requestedPostalCode,
   streetPortion,
 } from "./addressMatch.js";
 import { getCachedPlaceGeometry } from "./addressAutocomplete.js";
@@ -56,7 +57,8 @@ export function evaluateAddressSuggestion(
   const candidateHouse =
     suggestion.houseNumber ?? extractHouseNumberFromStreetLine(streetLine);
 
-  const geometryOk = hasUsableGeometry(suggestion.lat, suggestion.lng);
+  const geometryOk = hasUsableGeometry(suggestion.lat, suggestion.lng) &&
+    isWithinQuickRouteBounds(suggestion.lat!, suggestion.lng!);
   const houseOk = parsedInput.houseNumber
     ? houseNumbersMatch(parsedInput.houseNumber, candidateHouse) ||
       (candidateHouse === undefined &&
@@ -65,7 +67,8 @@ export function evaluateAddressSuggestion(
     : false;
   const streetOk = requestedStreetMatchesCandidate(rawInput, streetLine);
   const cityOk = isSouthBendLocality(city);
-  const zipOk = isQuickRouteZip(zip);
+  const inputZip = requestedPostalCode(rawInput);
+  const zipOk = isQuickRouteZip(zip) && (!inputZip || inputZip === zip?.slice(0, 5));
   const strong = isStrongConfidence(suggestion.confidence);
 
   if (!geometryOk) reasons.push("missing geometry");

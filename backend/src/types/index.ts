@@ -106,6 +106,7 @@ export interface OptimizeRouteResponse {
     alertMeters: number;
   };
   summary: {
+    routingSource?: "osrm" | "haversine";
     totalInputStops: number;
     totalClusters: number;
     totalPackages: number;

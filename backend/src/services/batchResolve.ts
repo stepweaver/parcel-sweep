@@ -12,10 +12,11 @@ import {
   type VerificationMethod,
   type VerificationStatus,
 } from "./quickRouteVerify.js";
+import { searchGoogleDeliveryAddress } from "./googleDeliveryGeocode.js";
 import { summarizeVerificationCounts } from "./batchAccounting.js";
 
 export const BATCH_RESOLVE_CONCURRENCY = 4;
-export const BATCH_RESOLVE_MAX_ADDRESSES = 80;
+export const BATCH_RESOLVE_MAX_ADDRESSES = 300;
 export const SERVICE_UNAVAILABLE_REASON = "Address service unavailable — try again.";
 
 export interface BatchResolveInput {
@@ -137,11 +138,9 @@ async function productionGoogleValidate(input: string): Promise<GoogleValidation
 function logBatchRow(result: BatchResolveResult, candidateCount: number): void {
   console.log("[geocode:batch]", {
     id: result.id,
-    rawInput: result.rawInput,
-    normalizedInput: result.normalizedInput,
     status: result.status,
     candidateCount,
-    rejectionReason: result.reason ?? null,
+    rejectionReason: result.suggestedCorrection ? "Suggested correction requires review" : (result.reason ?? null),
   });
 }
 
@@ -165,11 +164,17 @@ function localResultFromSuggestions(
   }));
   const confirmable = evaluated.filter((e) => e.evaluation.canConfirm);
 
-  if (evaluated[0].evaluation.verificationStatus === "verified") {
+  const verified = evaluated.filter((e) => e.evaluation.verificationStatus === "verified");
+  // Never choose among several different exact addresses without review.
+  // Different providers may return the same address, which is not ambiguity.
+  const uniqueVerifiedAddresses = new Set(verified.map(({ suggestion }) =>
+    [suggestion.houseNumber ?? "", suggestion.street ?? suggestion.displayName,
+      suggestion.zip ?? ""].join("|").toLowerCase().replace(/\s+/g, " ")));
+  if (verified.length > 0 && uniqueVerifiedAddresses.size === 1) {
     return {
       ...base,
       status: "verified",
-      candidate: serializeCandidate(evaluated[0].suggestion),
+      candidate: serializeCandidate(verified[0].suggestion),
       candidates: confirmable.map((e) => serializeCandidate(e.suggestion)),
       verificationMethod: "provider",
     };
@@ -279,7 +284,10 @@ export async function resolveOneAddress(
     return result;
   }
 
+  let googleTried = false;
+  let providerUnavailable = false;
   if (preferGoogle && googleFn) {
+    googleTried = true;
     try {
       const decision = await googleFn(matchInput);
       if (decision) {
@@ -294,6 +302,7 @@ export async function resolveOneAddress(
         }
       }
     } catch (err) {
+      providerUnavailable = true;
       console.warn(
         "[geocode:google] provider failure",
         entry.id,
@@ -302,6 +311,25 @@ export async function resolveOneAddress(
     }
   }
 
+  // A full delivery address is better served by Geocoding than autocomplete.
+  // Only the production resolver uses live providers; injected test searches do not.
+  let direct: BatchResolveResult | undefined;
+  if (preferGoogle && search === searchAddressAutocomplete) {
+    try {
+      const candidates = await searchGoogleDeliveryAddress(matchInput);
+      if (candidates.length === 1) {
+        direct = localResultFromSuggestions(base, matchInput, candidates);
+        if (direct.status === "verified") {
+          direct.verificationProvider = "google_geocoding";
+          logBatchRow(direct, 1);
+          return direct;
+        }
+      }
+    } catch {
+      providerUnavailable = true;
+      console.warn("[geocode:batch] Direct Google geocoding unavailable", entry.id);
+    }
+  }
   let local: BatchResolveResult | undefined;
   let localFailed = false;
   try {
@@ -331,7 +359,7 @@ export async function resolveOneAddress(
     return local;
   }
 
-  if (googleFn) {
+  if (googleFn && !googleTried) {
     try {
       const decision = await googleFn(matchInput);
       if (decision) {
@@ -350,6 +378,7 @@ export async function resolveOneAddress(
         }
       }
     } catch (err) {
+      providerUnavailable = true;
       console.warn(
         "[geocode:google] provider failure",
         entry.id,
@@ -359,7 +388,13 @@ export async function resolveOneAddress(
     }
   }
 
-  if (localFailed && local.status === "unresolved") {
+  if (direct?.status === "needs_review" && local.status === "unresolved") {
+    logBatchRow(direct, 1);
+    return direct;
+  }
+
+  if ((localFailed || providerUnavailable) && local.status === "unresolved") {
+    local.reason = SERVICE_UNAVAILABLE_REASON;
     logBatchRow(local, 0);
     return local;
   }

@@ -30,6 +30,9 @@ export function friendlyUnresolvedMessage(reason?: string): string {
   if (/not returned|processing error/i.test(text)) {
     return "Something went wrong checking this address. Try again.";
   }
+  if (/ZIP|locality|street mismatch|house number|geometry|granularity/i.test(text)) {
+    return `We couldn't confidently place this stop: ${text}.`;
+  }
   return "We couldn't confidently place this stop.";
 }
 

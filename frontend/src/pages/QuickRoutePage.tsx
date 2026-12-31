@@ -6,6 +6,7 @@ import { AddressAutocomplete, type AddressSuggestion } from "../components/Addre
 import { CapturePanel, type CaptureSubmitPayload } from "../components/CapturePanel";
 import { ReviewStopList } from "../components/ReviewStopList";
 import { googleMapsStopUrl, mapquestFullRouteUrl, wazeStopUrl } from "../utils/navigationLinks";
+import { resolveManifest } from "../utils/resolveManifest";
 import { appendTranscript } from "../utils/addressSegmenter";
 import {
   detectProbableDuplicates,
@@ -193,6 +194,8 @@ export function QuickRoutePage() {
   const [clearExisting, setClearExisting] = useState(false);
   const [resolvingBatch, setResolvingBatch] = useState(false);
   const [resolvingStopId, setResolvingStopId] = useState<string | null>(null);
+  const [showAllStops, setShowAllStops] = useState(false);
+  const [batchProgress, setBatchProgress] = useState("");
   const [batchSummary, setBatchSummary] = useState<BatchCountSummary | null>(null);
   const [batchCountError, setBatchCountError] = useState("");
   const [batchResolveError, setBatchResolveError] = useState("");
@@ -355,9 +358,17 @@ export function QuickRoutePage() {
     setBatchCountError("");
     setResolvingBatch(true);
     try {
-      const res = await api.geocode.capture(payload);
+      const parsed = await api.geocode.parseCapture(payload);
+      setBatchProgress(`0 of ${parsed.parsed.length} checked`);
+      const resolved = await resolveManifest(
+        parsed.parsed.map((row) => ({ id: row.id, rawInput: row.rawInput, searchInput: row.addressInput })),
+        (rows) => api.geocode.resolveBatch(rows, { preferGoogle: true }),
+        (done, total) => setBatchProgress(`${done} of ${total} checked`),
+      );
+      const res = { ...parsed, ...resolved };
       if (res.transcript) setTranscript(res.transcript);
       const byId = new Map(res.results.map((r) => [r.id, r]));
+      const seenManifestAddresses = new Set<string>();
       const incoming = res.parsed.map((entry) => {
         const stop = newStopFromSegment(
           {
@@ -367,6 +378,12 @@ export function QuickRoutePage() {
           },
           entry.id
         );
+        if (payload.manifest) {
+          const key = entry.addressInput.trim().toLowerCase().replace(/\s+/g, " ");
+          // Every workbook row is a separate parcel; exact repeats are intentional.
+          if (seenManifestAddresses.has(key)) stop.duplicateKept = true;
+          seenManifestAddresses.add(key);
+        }
         const result = byId.get(entry.id);
         if (!result) {
           return {
@@ -388,11 +405,13 @@ export function QuickRoutePage() {
       }
       setStops((prev) => mergeImportedStops(prev, incoming, clearExisting));
       setBatchOpen(false);
+      setShowAllStops(false);
       setEditingStopId(null);
     } catch (err) {
       setBatchResolveError(err instanceof Error ? err.message : "We couldn't check those addresses.");
     } finally {
       setResolvingBatch(false);
+      setBatchProgress("");
     }
   }, [clearExisting]);
 
@@ -462,13 +481,14 @@ export function QuickRoutePage() {
     setResolvingBatch(true);
     setBatchResolveError("");
     try {
-      const res = await api.geocode.resolveBatch(
+      const res = await resolveManifest(
         open.map((s) => ({
           id: s.id,
           rawInput: s.rawInput,
           searchInput: matchInputFor(s),
         })),
-        { preferGoogle: true }
+        (rows) => api.geocode.resolveBatch(rows, { preferGoogle: true }),
+        (done, total) => setBatchProgress(`${done} of ${total} checked`),
       );
       const byId = new Map(res.results.map((r) => [r.id, r]));
       setStops((prev) =>
@@ -481,6 +501,7 @@ export function QuickRoutePage() {
       setBatchResolveError("We couldn't re-check those addresses.");
     } finally {
       setResolvingBatch(false);
+      setBatchProgress("");
     }
   }, [stops]);
 
@@ -546,6 +567,7 @@ export function QuickRoutePage() {
   const hasUnverifiedStops = filledStops.some((s) => stopBlocksRoute(s));
   const canSubmit =
     !loading &&
+    !resolvingBatch &&
     filledStops.length >= 1 &&
     !hasUnverifiedStops &&
     !batchCountError &&
@@ -779,6 +801,7 @@ export function QuickRoutePage() {
             clearExisting={clearExisting}
             onClearExistingChange={setClearExisting}
             capturing={resolvingBatch}
+            progress={batchProgress}
             onCapture={(payload) => void handleCapture(payload)}
             collapsed={!batchOpen && !isEmptyFlow}
             onExpand={() => setBatchOpen(true)}
@@ -788,6 +811,7 @@ export function QuickRoutePage() {
             serverTranscription={serverTranscription}
           />
 
+          {resolvingBatch && batchProgress && !batchOpen && <p role="status">{batchProgress}</p>}
           {batchCountError && (
             <p className="qr-error" role="alert">
               {batchCountError}
@@ -817,8 +841,15 @@ export function QuickRoutePage() {
                 )}
               </div>
 
+              {filledStops.length > 20 && (
+                <button type="button" className="qr-text-btn" onClick={() => setShowAllStops((value) => !value)}>
+                  {showAllStops ? "Show only stops needing review" : `Show all ${filledStops.length} parcel addresses`}
+                </button>
+              )}
               <ReviewStopList
-                stops={filledStops}
+                stops={filledStops.length <= 20 || showAllStops
+                  ? filledStops
+                  : filledStops.filter((s) => stopBlocksRoute(s) || s.id === editingStopId)}
                 editingStopId={editingStopId}
                 resolvingStopId={resolvingStopId}
                 resolvingAll={resolvingBatch}
@@ -902,6 +933,7 @@ export function QuickRoutePage() {
             <div className="qr-result-stats">
               {[
                 { label: "Stops", value: String(result.route.length) },
+                { label: "Parcels", value: String(result.summary.totalPackages) },
                 { label: "Drive time", value: formatDuration(result.summary.estimatedDriveSeconds) },
                 { label: "Distance", value: `${result.summary.estimatedDriveMiles} mi` },
               ].map(({ label, value }) => (
@@ -912,31 +944,34 @@ export function QuickRoutePage() {
               ))}
             </div>
 
+            {result.summary.routingSource === "haversine" && (
+              <p role="status" className="qr-error">Road routing is unavailable. This sequence, drive time and mileage are approximate (straight-line estimates); use per-stop navigation for actual driving directions.</p>
+            )}
             <div className="qr-nav-actions">
-              <a
+              {result.summary.totalInputStops <= 9 && <a
                 href={buildGoogleMapsUrl(result)}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="qr-nav-link qr-nav-link--gmaps"
               >
                 Open in Google Maps
-              </a>
+              </a>}
               <a
                 href={buildWazeUrl(result)}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="qr-nav-link qr-nav-link--waze"
               >
-                Open in Waze
+                Navigate to first stop (Waze)
               </a>
-              <a
+              {result.summary.totalInputStops <= 20 && <a
                 href={buildMapQuestUrl(result)}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="qr-nav-link qr-nav-link--mapquest"
               >
                 Open in MapQuest
-              </a>
+              </a>}
               <button type="button" className="qr-nav-copy" onClick={() => void handleCopyList()}>
                 {copied ? "Copied" : "Copy stop list"}
               </button>
@@ -982,6 +1017,7 @@ export function QuickRoutePage() {
                           className={i === 0 ? "qr-order-title" : "qr-order-sub"}
                         >
                           {s.address}
+                          {i > 0 && <a href={googleMapsStopUrl(s)} target="_blank" rel="noopener noreferrer"> · Navigate</a>}
                           {s.express ? <span className="qr-express-badge">Express</span> : null}
                         </div>
                       ))}

@@ -108,10 +108,11 @@ interface GoogleAutocompleteResponse {
 
 interface GoogleGeocodeResponse {
   status: string;
-  results?: Array<{ geometry: { location: { lat: number; lng: number } } }>;
+  results?: Array<{ geometry: { location: { lat: number; lng: number }; location_type?: string }; partial_match?: boolean }>;
 }
 
 const suggestionCache = new LruCache<AutocompleteSuggestion[]>(CACHE_MAX, CACHE_TTL_MS);
+const rooftopPlaces = new Set<string>();
 const geometryCache = new LruCache<{ lat: number; lng: number }>(
   GEOMETRY_CACHE_MAX,
   GEOMETRY_CACHE_TTL_MS
@@ -183,8 +184,13 @@ async function resolveGooglePlaceGeometry(
       params: { place_id: placeId, key: apiKey },
       timeout: 3500,
     });
-    const location = response.data.results?.[0]?.geometry.location;
+    const result = response.data.results?.[0];
+    const location = result?.geometry.location;
     if (!location) return null;
+    if (result?.geometry.location_type === "ROOFTOP" && !result.partial_match) {
+      if (rooftopPlaces.size >= GEOMETRY_CACHE_MAX) rooftopPlaces.clear();
+      rooftopPlaces.add(placeId);
+    }
     geometryCache.set(placeId, location);
     return location;
   } catch {
@@ -255,6 +261,7 @@ async function googleAutocomplete(
       rankReason: "Suggested match",
       provider: "google" as const,
       hasGeometry: Boolean(geometry),
+      houseNumberVerified: rooftopPlaces.has(p.place_id),
       city: locality.city,
       state: locality.state,
       zip: locality.zip,

@@ -277,3 +277,23 @@ Parcel Sweep is a full-stack prototype built by Stephen Weaver as a last-mile de
 ## License
 
 Demo / prototype — add a license before open-sourcing or distributing.
+
+
+### Import an Amazon Sunday delivery manifest
+
+In Quick Route, select **Import Excel manifest (.xlsx)** and choose the workbook.
+It reads the first worksheet, locates Address / City / State / ZIP Code headers
+(including after title rows), and keeps each package row, including repeated
+addresses. Check addresses (up to 300 rows per import); progress is shown while
+unique delivery addresses are checked in small batches. Resolve any remaining
+review items, choose a start location, and generate the route.
+
+Google Address Validation and Google Geocoding are recommended for production
+delivery manifests. Invalid or unavailable provider responses stay unresolved;
+the application does not invent coordinates. Large routes use tiled OSRM
+duration/distance tables; if road routing is unavailable, the result is explicitly
+labeled as an approximate straight-line sequence. Use in-app stop-by-stop
+navigation for routes that exceed external navigation apps' waypoint limits.
+
+Use sanitized/synthetic spreadsheets for repository tests; do not commit real
+delivery manifests.

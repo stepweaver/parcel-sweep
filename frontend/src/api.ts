@@ -379,6 +379,7 @@ export interface QuickRouteResponse {
   start: { address: string; lat: number; lng: number };
   settings: { clusterMeters: number; alertMeters: number };
   summary: {
+    routingSource?: "osrm" | "haversine";
     totalInputStops: number;
     totalClusters: number;
     totalPackages: number;
@@ -604,6 +605,11 @@ export const api = {
       apiFetch<BatchResolveResponse>("/api/geocode/resolve-batch", {
         method: "POST",
         body: JSON.stringify({ addresses, preferGoogle: options?.preferGoogle === true }),
+      }),
+    parseCapture: (payload: { transcript?: string; audioBase64?: string; audioMimeType?: string }) =>
+      apiFetch<Pick<CaptureResponse, "transcript" | "parser" | "parsed">>("/api/geocode/capture", {
+        method: "POST",
+        body: JSON.stringify({ ...payload, parseOnly: true }),
       }),
     capture: (payload: { transcript?: string; audioBase64?: string; audioMimeType?: string }) =>
       apiFetch<CaptureResponse>("/api/geocode/capture", {

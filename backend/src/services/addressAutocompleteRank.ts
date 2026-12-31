@@ -95,6 +95,7 @@ export function expandSearchQueries(
     return trimmed.length >= 3 ? [trimmed] : [];
   }
 
+  if (streetPortion(q) !== q.trim()) return [trimmed];
   const parsed = parsePartialAddress(q);
   const locality = `${city} ${state}`;
   const ordered: string[] = [];
@@ -259,7 +260,7 @@ export function deriveConfidence(
   }
 
   if (parsed.houseNumber && houseOk && streetOk && areaOk && geometryOk) {
-    if (candidate.provider === "google") return "verified_rooftop";
+    if (candidate.provider === "google" && candidate.houseNumberVerified !== false) return "verified_rooftop";
     if (candidate.houseNumberVerified === true) return "verified_parcel";
     return "interpolated";
   }

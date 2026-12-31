@@ -6,7 +6,7 @@ import {
   resolveAddressBatch,
   type BatchResolveInput,
 } from "../services/batchResolve.js";
-import { isOpenAiConfigured, parseAddressList } from "../services/addressParser.js";
+import { ADDRESS_PARSER_MAX_CHARS, isOpenAiConfigured, parseAddressList } from "../services/addressParser.js";
 import {
   decodeAudioBase64,
   isTranscriptionConfigured,
@@ -196,10 +196,11 @@ geocodeRouter.post("/capture", async (req: Request, res: Response): Promise<void
     transcript?: unknown;
     audioBase64?: unknown;
     audioMimeType?: unknown;
+    parseOnly?: unknown;
   };
 
   let transcript =
-    typeof body.transcript === "string" ? body.transcript.replace(/\s+/g, " ").trim() : "";
+    typeof body.transcript === "string" ? body.transcript.trim() : "";
 
   if (!transcript && typeof body.audioBase64 === "string" && body.audioBase64.trim()) {
     if (!isTranscriptionConfigured()) {
@@ -229,6 +230,10 @@ geocodeRouter.post("/capture", async (req: Request, res: Response): Promise<void
     return;
   }
 
+  if (transcript.length > ADDRESS_PARSER_MAX_CHARS) {
+    res.status(400).json({ error: "Address list exceeds 100,000 characters." });
+    return;
+  }
   const parsed = await parseAddressList(transcript);
   if (parsed.addresses.length === 0) {
     res.status(422).json({
@@ -261,6 +266,17 @@ geocodeRouter.post("/capture", async (req: Request, res: Response): Promise<void
     rawInput: address.rawInput,
     searchInput: address.addressInput,
   }));
+
+  const parsedRows = parsed.addresses.map((address, index) => ({
+    id: entries[index].id,
+    rawInput: address.rawInput,
+    addressInput: address.addressInput,
+    express: address.express,
+  }));
+  if (body.parseOnly === true) {
+    res.json({ transcript, parser: parsed.source, parsed: parsedRows });
+    return;
+  }
 
   try {
     const { results, count } = await resolveAddressBatch(entries, { preferGoogle: true });

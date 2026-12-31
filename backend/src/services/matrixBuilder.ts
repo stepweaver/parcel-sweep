@@ -147,3 +147,76 @@ export async function fetchLegMetricsWithFallback(
     return { durationSeconds, distanceMeters };
   }
 }
+
+export interface RouteMatrices {
+  durations: number[][];
+  distances: number[][];
+  source: "osrm" | "haversine";
+}
+
+type FetchTable = (points: LatLng[], sources: number[], destinations: number[]) =>
+  Promise<{ durations: number[][]; distances: number[][] }>;
+
+// Keep the total unique coordinates in each request below the common OSRM
+// 100-coordinate limit without enlarging geographic clusters or losing stops.
+export const ROUTE_TABLE_BLOCK_SIZE = 40;
+
+export async function buildQuickRouteMatrices(
+  depot: LatLng,
+  clusters: Cluster[],
+  osrmBaseUrl: string,
+  fetchTable: FetchTable = async (points, sources, destinations) => {
+    const response = await axios.get<OsrmTableResponse>(
+      `${osrmBaseUrl}/table/v1/driving/${toOsrmCoords(points)}`,
+      {
+        params: { annotations: "duration,distance", sources: sources.join(";"), destinations: destinations.join(";") },
+        timeout: 15_000,
+      },
+    );
+    if (response.data.code !== "Ok" || !response.data.distances) throw new Error("OSRM table incomplete");
+    return { durations: response.data.durations, distances: response.data.distances };
+  },
+): Promise<RouteMatrices> {
+  const points = [depot, ...clusters.map((cluster) => cluster.centroid)];
+  const n = points.length;
+  const durations: number[][] = Array.from({ length: n }, () => Array(n).fill(0));
+  const distances: number[][] = Array.from({ length: n }, () => Array(n).fill(0));
+  const indices = Array.from({ length: n }, (_, i) => i);
+  const blocks: number[][] = [];
+  for (let i = 0; i < n; i += ROUTE_TABLE_BLOCK_SIZE) {
+    blocks.push(indices.slice(i, i + ROUTE_TABLE_BLOCK_SIZE));
+  }
+  const jobs = blocks.flatMap((from) => blocks.map((to) => ({ from, to })));
+  try {
+    for (let i = 0; i < jobs.length; i += 3) {
+      await Promise.all(jobs.slice(i, i + 3).map(async ({ from, to }) => {
+        const combined = [...new Set([...from, ...to])];
+        const table = await fetchTable(
+          combined.map((index) => points[index]),
+          from.map((index) => combined.indexOf(index)),
+          to.map((index) => combined.indexOf(index)),
+        );
+        for (const [r, source] of from.entries()) {
+          for (const [c, destination] of to.entries()) {
+            const duration = table.durations[r]?.[c];
+            const distance = table.distances[r]?.[c];
+            if (!Number.isFinite(duration) || !Number.isFinite(distance) || duration < 0 || distance < 0) {
+              throw new Error("OSRM returned an unreachable or incomplete route");
+            }
+            durations[source][destination] = duration;
+            distances[source][destination] = distance;
+          }
+        }
+      }));
+    }
+    return { durations, distances, source: "osrm" };
+  } catch {
+    // No mixing partial road matrices with estimates; the whole result is
+    // explicitly marked approximate so the user can decide whether to use it.
+    return {
+      durations: buildHaversineDurationMatrix(depot, clusters),
+      distances: points.map((from) => points.map((to) => haversineMeters(from, to))),
+      source: "haversine",
+    };
+  }
+}
