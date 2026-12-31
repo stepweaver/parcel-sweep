@@ -9,6 +9,7 @@ import {
   normalizeZip,
   parsePartialAddress,
   requestedStreetMatchesCandidate,
+  requestedPostalCode,
   streetPortion,
 } from "./addressMatch.js";
 import {
@@ -416,7 +417,7 @@ export function evaluateGoogleValidation(
 }
 
 export function extractUserZip(input: string): string | undefined {
-  return normalizeZip(input);
+  return requestedPostalCode(input);
 }
 
 export function streetLineForValidation(input: string): string {

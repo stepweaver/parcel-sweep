@@ -1,6 +1,6 @@
 import { segmentAddresses, type SegmentedAddress } from "./addressSegmenter.js";
 
-export const ADDRESS_PARSER_MAX_CHARS = 12_000;
+export const ADDRESS_PARSER_MAX_CHARS = 100_000;
 
 const PARSE_SCHEMA = {
   type: "object",
@@ -148,7 +148,8 @@ async function parseWithOpenAi(text: string): Promise<ParsedCaptureAddress[] | n
  * configured and it does not lose a clean newline-delimited paste.
  */
 export async function parseAddressList(text: string): Promise<ParseAddressListResult> {
-  const clipped = text.slice(0, ADDRESS_PARSER_MAX_CHARS);
+  if (text.length > ADDRESS_PARSER_MAX_CHARS) throw new Error("Address list is too large. Maximum 100,000 characters.");
+  const clipped = text;
   const heuristic = fromSegments(segmentAddresses(clipped));
   const newlineCount = clipped.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).length;
   if (!isOpenAiConfigured()) {
@@ -163,7 +164,7 @@ export async function parseAddressList(text: string): Promise<ParseAddressListRe
 
 export function parseAddressListHeuristic(text: string): ParseAddressListResult {
   return {
-    addresses: fromSegments(segmentAddresses(text.slice(0, ADDRESS_PARSER_MAX_CHARS))),
+    addresses: fromSegments(segmentAddresses(text)),
     source: "heuristic",
   };
 }

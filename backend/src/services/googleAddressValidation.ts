@@ -130,16 +130,15 @@ async function requestGoogleValidation(input: string): Promise<GoogleAddressVali
   }
 }
 
-function logDecision(input: string, decision: GoogleValidationDecision, providerStatus: string): void {
+function logDecision(_input: string, decision: GoogleValidationDecision, providerStatus: string): void {
   console.log("[geocode:google]", {
-    normalizedAddress: streetLineForValidation(input),
     provider: GOOGLE_ADDRESS_VALIDATION_PROVIDER,
     providerStatus,
     validationGranularity: decision.meta.validationGranularity,
     geocodeGranularity: decision.meta.geocodeGranularity,
     addressComplete: decision.meta.addressComplete,
     finalStatus: decision.status,
-    rejectionReason: decision.reason ?? null,
+    rejectionReason: decision.suggestedCorrection ? "Suggested correction requires review" : (decision.reason ?? null),
   });
 }
 

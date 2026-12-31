@@ -7,8 +7,10 @@ import {
   houseNumbersMatch,
   isQuickRouteZip,
   isSouthBendLocality,
+  isWithinQuickRouteBounds,
   parsePartialAddress,
   requestedStreetMatchesCandidate,
+  requestedPostalCode,
   streetPortion,
 } from "./addressMatch";
 import type { SegmentedAddress } from "./addressSegmenter";
@@ -222,13 +224,15 @@ export function evaluateAddressSuggestion(
   const candidateHouse =
     suggestion.houseNumber ?? extractHouseNumberFromStreetLine(streetLine);
 
-  const geometryOk = hasUsableGeometry(suggestion.lat, suggestion.lng);
+  const geometryOk = hasUsableGeometry(suggestion.lat, suggestion.lng) &&
+    isWithinQuickRouteBounds(suggestion.lat!, suggestion.lng!);
   const houseOk = parsedInput.houseNumber
     ? houseNumbersMatch(parsedInput.houseNumber, candidateHouse)
     : false;
   const streetOk = requestedStreetMatchesCandidate(rawInput, streetLine);
   const cityOk = isSouthBendLocality(city);
-  const zipOk = isQuickRouteZip(zip);
+  const inputZip = requestedPostalCode(rawInput);
+  const zipOk = isQuickRouteZip(zip) && (!inputZip || inputZip === zip?.slice(0, 5));
   const strong =
     suggestion.confidence !== undefined && STRONG_CONFIDENCE.has(suggestion.confidence);
 
@@ -303,7 +307,8 @@ export function applyStopSuggestion(
     verificationStatus = "verified";
   }
 
-  const geometryOk = hasUsableGeometry(suggestion.lat, suggestion.lng);
+  const geometryOk = hasUsableGeometry(suggestion.lat, suggestion.lng) &&
+    isWithinQuickRouteBounds(suggestion.lat!, suggestion.lng!);
 
   return {
     ...stop,

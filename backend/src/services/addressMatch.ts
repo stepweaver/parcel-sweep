@@ -35,7 +35,7 @@ export function normalizeDirectional(token: string): CardinalDirection | undefin
 }
 
 export function parsePartialAddress(q: string): ParsedPartialAddress {
-  const trimmed = q.trim();
+  const trimmed = streetPortion(q);
   const houseMatch = trimmed.match(/^(\d+[a-zA-Z]?)\s+(.+)$/);
   let rest = houseMatch ? houseMatch[2].trim() : trimmed;
   const houseNumber = houseMatch?.[1];
@@ -75,14 +75,19 @@ export function queryHasLocality(q: string, city: string, state: string): boolea
   const lower = q.toLowerCase();
   return (
     lower.includes(city.toLowerCase()) ||
-    lower.includes(state.toLowerCase()) ||
-    lower.includes("indiana")
+    lower.split(/[^a-z]+/).includes(state.toLowerCase()) ||
+    /\bindiana\s*(?:\d{5})?$/i.test(q)
   );
 }
 
 export function normalizeZip(zip: string | undefined): string | undefined {
   const m = (zip ?? "").match(/\b(\d{5})\b/);
   return m?.[1];
+}
+
+export function requestedPostalCode(input: string): string | undefined {
+  const match = input.trim().match(/(?:,|\s)\s*(\d{5})(?:-\d{4})?(?:,?\s+(?:USA|United States))?$/i);
+  return match?.[1];
 }
 
 export function isQuickRouteZip(zip: string | undefined): boolean {
@@ -125,7 +130,13 @@ export function isWithinQuickRouteBounds(lat: number, lng: number): boolean {
 }
 
 export function streetPortion(displayName: string): string {
-  return (displayName.split(",")[0] ?? displayName).trim();
+  // Manifest exports and spreadsheet pastes can be comma-separated, tabbed,
+  // or a flat "street SOUTH BEND IN ZIP" line. Do not strip a leading
+  // five-digit house number as if it were a ZIP.
+  const normalized = displayName.trim().replace(/\t+/g, ", ");
+  const first = normalized.split(",")[0].trim();
+  return first.replace(/\s+South Bend(?:\s+(?:IN|Indiana))?(?:\s+\d{5}(?:-\d{4})?)?$/i, "")
+    .replace(/\s+(?:IN|Indiana)\s+\d{5}(?:-\d{4})?$/i, "").trim();
 }
 
 export function extractCityStateZip(displayName: string): {
@@ -189,9 +200,9 @@ export function candidateHasHouseNumber(streetLine: string, houseNumber: string)
  * "S Jackson St" and "South Jackson Street" both become "jackson".
  */
 export function normalizeStreetCore(text: string): string {
-  return text
+  return streetPortion(text)
     .toLowerCase()
-    .replace(/^\d+[a-z]?\s*/, "")
+    .replace(/^\d+[a-z]?\s+/, "")
     .trim()
     .replace(/^(east|west|north|south|e|w|n|s)\.?\s+/i, "")
     .trim()
@@ -229,10 +240,20 @@ export function requestedStreetMatchesCandidate(
   rawInput: string,
   candidateStreetLine: string
 ): boolean {
-  if (streetsEquivalent(rawInput, candidateStreetLine)) return true;
-  const parsed = parsePartialAddress(rawInput);
-  if (!parsed.streetPart) return false;
-  return streetsEquivalent(parsed.streetPart, candidateStreetLine);
+  const requested = parsePartialAddress(rawInput);
+  const candidate = parsePartialAddress(candidateStreetLine);
+  const requestedDirection = requested.preDirectional ?? requested.postDirectional;
+  const candidateDirection = candidate.preDirectional ?? candidate.postDirectional;
+  if (requestedDirection && requestedDirection !== candidateDirection) return false;
+  const suffixes: Record<string, string> = {
+    street: "st", avenue: "ave", road: "rd", drive: "dr", lane: "ln",
+    court: "ct", boulevard: "blvd", place: "pl", terrace: "ter",
+    circle: "cir", parkway: "pkwy",
+  };
+  const canonicalSuffix = (suffix: string) => suffixes[suffix] ?? suffix;
+  if (requested.suffix && candidate.suffix &&
+      canonicalSuffix(requested.suffix) !== canonicalSuffix(candidate.suffix)) return false;
+  return streetsEquivalent(requested.streetPart, candidate.streetPart);
 }
 
 export interface ServiceAreaComponents {

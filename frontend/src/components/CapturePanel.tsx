@@ -1,12 +1,14 @@
 import { useMemo, useState } from "react";
 import { blobToBase64, useAudioRecorder } from "../hooks/useAudioRecorder";
 import { useSpeechRecognition } from "../hooks/useSpeechRecognition";
+import { importManifestFile } from "../utils/manifestImport";
 import { segmentAddresses } from "../utils/addressSegmenter";
 
 export interface CaptureSubmitPayload {
   transcript?: string;
   audioBase64?: string;
   audioMimeType?: string;
+  manifest?: boolean;
 }
 
 interface CapturePanelProps {
@@ -16,6 +18,7 @@ interface CapturePanelProps {
   clearExisting: boolean;
   onClearExistingChange: (value: boolean) => void;
   capturing: boolean;
+  progress: string;
   onCapture: (payload: CaptureSubmitPayload) => void;
   collapsed: boolean;
   onExpand: () => void;
@@ -39,6 +42,7 @@ export function CapturePanel({
   clearExisting,
   onClearExistingChange,
   capturing,
+  progress,
   onCapture,
   collapsed,
   onExpand,
@@ -50,9 +54,12 @@ export function CapturePanel({
   const parsedCount = useMemo(() => segmentAddresses(transcript).length, [transcript]);
   const recorder = useAudioRecorder();
   const speech = useSpeechRecognition(onAppendFinal);
+  const [manifestLoaded, setManifestLoaded] = useState(false);
+  const [importError, setImportError] = useState("");
+  const [importing, setImporting] = useState(false);
   const [busyRecord, setBusyRecord] = useState(false);
   const canUseServerRecord = serverTranscription && recorder.supported;
-  const canResolve = (transcript.trim().length > 0 || recorder.recording) && !capturing && !busyRecord;
+  const canResolve = (transcript.trim().length > 0 || recorder.recording) && !capturing && !busyRecord && !importing;
 
   if (collapsed) {
     return (
@@ -137,6 +144,28 @@ export function CapturePanel({
         <div className="batch-entry-error">{recorder.error || speech.error}</div>
       )}
 
+      <label className="batch-entry-copy">
+        Import Excel manifest (.xlsx)
+        <input type="file" accept=".xlsx" disabled={capturing || importing || recorder.recording} onChange={async (event) => {
+          const file = event.target.files?.[0];
+          event.target.value = "";
+          if (!file) return;
+          setImportError("");
+          setImporting(true);
+          try {
+            const lines = await importManifestFile(file);
+            onTranscriptChange(lines.join("\n"));
+            onClearExistingChange(true);
+            setManifestLoaded(true);
+          } catch (error) {
+            setImportError(error instanceof Error ? error.message : "Could not read this workbook.");
+          } finally {
+            setImporting(false);
+          }
+        }} />
+      </label>
+      {importing && <p role="status">Reading workbook…</p>}
+      {importError && <p className="batch-entry-error" role="alert">{importError}</p>}
       <label className="batch-entry-copy" htmlFor="qr-batch-transcript">
         Or paste / type. One address per line is fine; a spoken run works too.
       </label>
@@ -144,7 +173,8 @@ export function CapturePanel({
         id="qr-batch-transcript"
         className="batch-entry-transcript"
         value={transcript}
-        onChange={(e) => onTranscriptChange(e.target.value)}
+        disabled={capturing || importing}
+        onChange={(e) => { setManifestLoaded(false); onTranscriptChange(e.target.value); }}
         placeholder={"2221 South Olive Street\n2107 South Mead Street\n1818 South Jackson Street express"}
         aria-label="Paste or type your addresses"
       />
@@ -170,12 +200,12 @@ export function CapturePanel({
         <button
           type="button"
           className="btn-primary"
-          onClick={() => onCapture({ transcript })}
+          onClick={() => onCapture({ transcript, manifest: manifestLoaded })}
           disabled={!canResolve || transcript.trim().length === 0}
         >
           {capturing ? (
             <>
-              <span className="spinner" /> Checking addresses…
+              <span className="spinner" /> {progress || "Checking addresses…"}
             </>
           ) : (
             "Check addresses"

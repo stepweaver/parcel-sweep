@@ -10,12 +10,12 @@ export const QUICK_ROUTE_SERVICE_AREA = {
   state: "IN",
   zipCodes: ["46613", "46614"] as const,
   center: { lat: 41.6555, lng: -86.2505 },
-  /** Envelope covering 46613/46614 with a small margin. Excludes Fort Wayne, Chicago, etc. */
+  /** Regional safety envelope for urban and rural 46613/46614 deliveries. ZIP checks remain authoritative. */
   bounds: {
-    minLat: 41.615,
-    maxLat: 41.688,
-    minLng: -86.305,
-    maxLng: -86.205,
+    minLat: 41.50,
+    maxLat: 41.73,
+    minLng: -86.40,
+    maxLng: -86.15,
   },
 } as const;
 
